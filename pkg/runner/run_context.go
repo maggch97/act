@@ -268,6 +268,49 @@ func (rc *RunContext) startHostEnvironment() common.Executor {
 	}
 }
 
+// startCallerEnvironment starts the environment provided by the caller (Config.JobEnvironment). Like the host environment
+// it is not a Docker container, but the job's environment variables come from it, not from the machine act runs on.
+func (rc *RunContext) startCallerEnvironment() common.Executor {
+	return func(ctx context.Context) error {
+		logger := common.Logger(ctx)
+		rawLogger := logger.WithField("raw_output", true)
+		logWriter := common.NewLineWriter(rc.commandHandler(ctx), func(s string) bool {
+			if rc.Config.LogOutput {
+				rawLogger.Infof("%s", s)
+			} else {
+				rawLogger.Debugf("%s", s)
+			}
+			return true
+		})
+		env, err := rc.Config.JobEnvironment(ctx, logWriter)
+		if err != nil {
+			return err
+		}
+		rc.JobContainer = env
+		rc.cleanUpJobContainer = env.Remove()
+		for k, v := range env.GetRunnerContext(ctx) {
+			if v, ok := v.(string); ok {
+				rc.Env[fmt.Sprintf("RUNNER_%s", strings.ToUpper(k))] = v
+			}
+		}
+		return common.NewPipelineExecutor(
+			env.Create(nil, nil),
+			env.Start(false),
+			// the environment's own variables (PATH and the like), without overriding the job's
+			env.UpdateFromImageEnv(&rc.Env),
+			env.Copy(env.GetActPath()+"/", &container.FileEntry{
+				Name: "workflow/event.json",
+				Mode: 0o644,
+				Body: rc.EventJSON,
+			}, &container.FileEntry{
+				Name: "workflow/envs.txt",
+				Mode: 0o666,
+				Body: "",
+			}),
+		)(ctx)
+	}
+}
+
 //nolint:gocyclo
 func (rc *RunContext) startJobContainer() common.Executor {
 	return func(ctx context.Context) error {
@@ -601,6 +644,9 @@ func (rc *RunContext) interpolateOutputs() common.Executor {
 
 func (rc *RunContext) startContainer() common.Executor {
 	return func(ctx context.Context) error {
+		if rc.Config.JobEnvironment != nil {
+			return rc.startCallerEnvironment()(ctx)
+		}
 		if rc.IsHostEnv(ctx) {
 			return rc.startHostEnvironment()(ctx)
 		}

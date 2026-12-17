@@ -35,7 +35,7 @@ func (sr *stepRun) main() common.Executor {
 		sr.setupShellCommandExecutor(),
 		func(ctx context.Context) error {
 			sr.getRunContext().ApplyExtraPath(ctx, &sr.env)
-			if he, ok := sr.getRunContext().JobContainer.(*container.HostEnvironment); ok && he != nil {
+			if he, ok := sr.getRunContext().JobContainer.(container.CmdLineExecutor); ok && he != nil {
 				return he.ExecWithCmdLine(sr.cmd, sr.cmdline, sr.env, "", sr.WorkingDirectory)(ctx)
 			}
 			return sr.getRunContext().JobContainer.Exec(sr.cmd, sr.env, "", sr.WorkingDirectory)(ctx)
@@ -176,7 +176,14 @@ func (sr *stepRun) setupShell(ctx context.Context) {
 	}
 
 	if step.Shell == "" {
-		if _, ok := rc.JobContainer.(*container.HostEnvironment); ok {
+		if sc, ok := rc.JobContainer.(container.ShellChooser); ok {
+			lenv := map[string]string{}
+			for k, v := range sr.env {
+				lenv[k] = v
+			}
+			sr.getRunContext().ApplyExtraPath(ctx, &lenv)
+			step.Shell = sc.DefaultShell(ctx, lenv)
+		} else if _, ok := rc.JobContainer.(*container.HostEnvironment); ok {
 			shellWithFallback := []string{"bash", "sh"}
 			// Don't use bash on windows by default, if not using a docker container
 			if runtime.GOOS == "windows" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"sync"
@@ -13,6 +14,7 @@ import (
 	log "github.com/sirupsen/logrus"
 
 	"github.com/nektos/act/pkg/common"
+	"github.com/nektos/act/pkg/container"
 	"github.com/nektos/act/pkg/model"
 )
 
@@ -74,6 +76,11 @@ type Config struct {
 	JobLoggerLevel        *log.Level                   // the level of job logger
 	ValidVolumes          []string                     // only volumes (and bind mounts) in this slice can be mounted on the job container or service containers
 	InsecureSkipTLS       bool                         // whether to skip verifying TLS certificate of the Gitea instance
+
+	// JobEnvironment, when set, provides the environment every job runs in instead of a Docker container or the host
+	// (for example a virtual machine that is reset after each job). stdout receives the output of the commands run in it,
+	// which act parses for workflow commands. The environment behaves like the host environment (no Docker), only elsewhere.
+	JobEnvironment func(ctx context.Context, stdout io.Writer) (container.ExecutionsEnvironment, error)
 }
 
 // GetToken: Adapt to Gitea
